@@ -18,28 +18,63 @@ def check_turnover_requirement(
 
 def parse_turnover_requirement(text):
 
-    if not text:
+    if not text or not isinstance(text, str):
         return None
 
     text = text.lower().replace(",", "").strip()
 
-    crore_match = re.search(
-        r"([\d.]+)\s*crore",
-        text
+    # Supported currency units
+    multipliers = {
+        "crore": Decimal("10000000"),
+        "cr": Decimal("10000000"),
+        "lakh": Decimal("100000"),
+        "lac": Decimal("100000"),
+        "million": Decimal("1000000"),
+        "billion": Decimal("1000000000"),
+        "thousand": Decimal("1000")
+    }
+
+    # Amounts expressed using currency units
+    unit_pattern = (
+        r"(?<![\d.])(\d+(?:\.\d+)?)\s*"
+        r"(crores?|cr|lakhs?|lacs?|millions?|"
+        r"billions?|thousands?)\b"
     )
 
-    if crore_match:
-        crore_value=Decimal(crore_match.group(1))
-        return crore_value*Decimal("10000000")
+    unit_matches = list(re.finditer(unit_pattern, text))
 
-    lakh_match = re.search(
-        r"([\d.]+)\s*lakh",
-        text
+    # Multiple amounts may represent different conditions.
+    # Avoid guessing which one is the actual requirement.
+    if len(unit_matches) > 1:
+        return None
+
+    if unit_matches:
+        match = unit_matches[0]
+
+        amount = Decimal(match.group(1))
+        unit = match.group(2).rstrip("s")
+
+        return amount * multipliers[unit]
+
+    # Explicit INR / Rs. / rupee symbol amounts
+    currency_pattern = (
+        r"(?:\binr\b|\brs\.?|₹)\s*"
+        r"(\d+(?:\.\d+)?)"
     )
 
-    if lakh_match:
-        lakh_value = Decimal(lakh_match.group(1))
-        return lakh_value * Decimal("100000")
+    currency_matches = list(
+        re.finditer(currency_pattern, text)
+    )
+
+    if len(currency_matches) == 1:
+        return Decimal(currency_matches[0].group(1))
+
+    if len(currency_matches) > 1:
+        return None
+
+    # Plain numeric amount
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return Decimal(text)
 
     return None
 
@@ -190,6 +225,18 @@ def analyze_tender_match(
         if result["critical"] is True
     ]
 
+    needs_verification = [
+    result
+    for result in results
+    if result["status"] == "needs_verification"
+    ]
+
+    critical_unverified = [
+        result
+        for result in needs_verification
+        if result["critical"] is True
+    ]
+
     total_applicable_weight = 0
     matched_weight = 0
 
@@ -214,16 +261,26 @@ def analyze_tender_match(
     else:
         readiness="Low"
 
-    bid_ready=len(critical_missing)==0
+    bid_ready = (
+    len(critical_missing) == 0
+    and len(critical_unverified) == 0
+    )
 
     return {
-        "matched_requirements": matched,
-        "missing_requirements": missing,
-        "score": score,
-        "readiness":readiness,
-        "critical_missing_requirements":critical_missing,
-        "bid_ready":bid_ready
-    }
+    "matched_requirements": matched,
+    "missing_requirements": missing,
+
+    "needs_verification_requirements": needs_verification,
+
+    "critical_unverified_requirements": critical_unverified,
+
+    "score": score,
+    "readiness": readiness,
+
+    "critical_missing_requirements": critical_missing,
+
+    "bid_ready": bid_ready
+}
 
 
 def match_company_to_tender(user,tender_id):
@@ -277,30 +334,116 @@ def match_company_to_tender(user,tender_id):
         tender_id=tender_id,
         company=company,
         defaults={
-        "matched_requirements": result["matched_requirements"],
-        "missing_requirements": result["missing_requirements"],
-        "critical_missing_requirements": result[
-            "critical_missing_requirements"
-        ],
-        "score": result["score"],
-        "readiness": result["readiness"],
-        "bid_ready": result["bid_ready"],
-        }
+    "matched_requirements": result[
+        "matched_requirements"
+    ],
+
+    "missing_requirements": result[
+        "missing_requirements"
+    ],
+
+    "critical_missing_requirements": result[
+        "critical_missing_requirements"
+    ],
+
+    "needs_verification_requirements": result[
+        "needs_verification_requirements"
+    ],
+
+    "critical_unverified_requirements": result[
+        "critical_unverified_requirements"
+    ],
+
+    "score": result["score"],
+
+    "readiness": result["readiness"],
+
+    "bid_ready": result["bid_ready"]
+}
         
     )
 
     return result
 
 def parse_project_requirement(text):
-    if not text:
+
+    if not text or not isinstance(text, str):
         return None
-    match = re.search(
-        r"(\d+)\s+similar",
-        text.lower()
+
+    text = text.lower().strip()
+
+    number_words = {
+        "zero": 0,
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+        "ten": 10,
+        "eleven": 11,
+        "twelve": 12,
+        "thirteen": 13,
+        "fourteen": 14,
+        "fifteen": 15,
+        "sixteen": 16,
+        "seventeen": 17,
+        "eighteen": 18,
+        "nineteen": 19,
+        "twenty": 20
+    }
+
+    number_pattern = (
+        r"(?:\d+|"
+        + "|".join(number_words.keys())
+        + r")"
     )
 
-    if match:
-        return int(match.group(1))
+    project_pattern = (
+        r"(?:projects?|works?|contracts?|"
+        r"assignments?|jobs?)"
+    )
+
+    patterns = [
+
+        # 3 similar projects
+        # 3 completed similar projects
+        # 3 successfully completed similar projects
+        rf"\b({number_pattern})\s+"
+        rf"(?:(?:successfully|completed)\s+)*"
+        rf"similar\s+{project_pattern}\b",
+
+        # 3 projects of similar nature
+        # 3 completed projects of similar nature
+        rf"\b({number_pattern})\s+"
+        rf"(?:completed\s+)?"
+        rf"{project_pattern}\s+of\s+"
+        rf"(?:a\s+)?similar\s+nature\b",
+
+        # 3 similar completed projects
+        rf"\b({number_pattern})\s+"
+        rf"similar\s+completed\s+"
+        rf"{project_pattern}\b"
+    ]
+
+    detected_counts = set()
+
+    for pattern in patterns:
+
+        for match in re.finditer(pattern, text):
+
+            value = match.group(1)
+
+            if value.isdigit():
+                detected_counts.add(int(value))
+            else:
+                detected_counts.add(number_words[value])
+
+    if len(detected_counts) == 1:
+        return detected_counts.pop()
 
     return None
 

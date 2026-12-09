@@ -1,23 +1,50 @@
+# Python
 venv/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
+
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
 
 # Django
 db.sqlite3
 media/
+backend/media/
+backend/staticfiles/
 
 # React
 node_modules/
 dist/
 .vite/
 
+# Logs
+*.log
+
 # IDE
 .vscode/
 .idea/
 
-.env
-.env.*
-!.env.example
+# Operating system
+.DS_Store
+Thumbs.db
 
+# Kubernetes secrets
 k8s/config/secret.yaml
+
+# Terraform (future AWS infrastructure)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log
+
+backend/evaluation/dataset/*.pdf

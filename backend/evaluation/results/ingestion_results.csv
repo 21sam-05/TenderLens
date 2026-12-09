@@ -1,0 +1,12 @@
+document,pages,file_size_kb,processing_time_seconds,seconds_per_page,status_code,success,tender_id,error
+tender.pdf,1,27.58,15.6,,500,False,,"
+<!doctype html>
+<html lang=""en"">
+<head>
+  <title>Server Error (500)</title>
+</head>
+<body>
+  <h1>Server Error (500)</h1><p></p>
+</body>
+</html>
+"

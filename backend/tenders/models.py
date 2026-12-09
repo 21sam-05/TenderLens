@@ -62,7 +62,15 @@ class BidReadinessAnalysis(models.Model):
     missing_requirements=models.JSONField(default=list)
 
     critical_missing_requirements = models.JSONField(default=list)
+    needs_verification_requirements = models.JSONField(
+    default=list,
+    blank=True
+)
 
+    critical_unverified_requirements = models.JSONField(
+    default=list,
+    blank=True
+    )
     score = models.PositiveIntegerField()
 
     readiness = models.CharField(

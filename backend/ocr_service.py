@@ -1,34 +1,68 @@
-import os
+import logging
+import time
 
-from dotenv import load_dotenv
-from google import genai
+from io import BytesIO
 
-load_dotenv()
+import pytesseract
 
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+from PIL import Image
+
+
+logger = logging.getLogger(__name__)
+
+
+class OCRExtractionError(RuntimeError):
+    pass
 
 
 def extract_text_from_image(image_bytes):
-    response = client.models.generate_content(
-        model="gemini-3.6-flash",
-        contents=[
-            {
-                "inline_data": {
-                    "mime_type": "image/png",
-                    "data": image_bytes
-                }
-            },
-            """
-            Extract all readable text from this document image.
 
-            Preserve the wording and structure as accurately as possible.
-            Do not summarize.
-            Do not explain anything.
-            Return only the extracted text.
-            """
-        ]
-    )
+    if not image_bytes:
+        raise OCRExtractionError(
+            "Empty image supplied to OCR service"
+        )
 
-    return response.text
+    start_time = time.perf_counter()
+
+    try:
+
+        with Image.open(BytesIO(image_bytes)) as image:
+
+            image = image.convert("RGB")
+
+            text = pytesseract.image_to_string(
+                image,
+                lang="eng",
+                config="--oem 3 --psm 3",
+                timeout=60
+            )
+
+        if not text or not text.strip():
+
+            raise OCRExtractionError(
+                "Tesseract returned empty text"
+            )
+
+        elapsed = time.perf_counter() - start_time
+
+        logger.info(
+            "Tesseract OCR successful: "
+            "%s characters in %.2f seconds",
+            len(text),
+            elapsed
+        )
+
+        return text.strip()
+
+    except OCRExtractionError:
+        raise
+
+    except Exception as exc:
+
+        logger.exception(
+            "Tesseract OCR failed"
+        )
+
+        raise OCRExtractionError(
+            f"OCR extraction failed: {exc}"
+        ) from exc
