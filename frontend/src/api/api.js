@@ -1,4 +1,5 @@
-const API_BASE_URL = "http://127.0.0.1:8000/api";
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "/api";
 
 export async function getTenders(accessToken) {
   const response = await fetch(`${API_BASE_URL}/tenders/`, {
@@ -111,7 +112,6 @@ export async function createTender(
   return response.json();
 }
 
-
 export const deleteTender = async (tenderId) => {
   const token = localStorage.getItem("accessToken");
 
@@ -144,7 +144,7 @@ export const askTenderQuestion = async (
   const token = localStorage.getItem("accessToken");
 
   const response = await fetch(
-    `http://127.0.0.1:8000/api/tenders/${tenderId}/ask/`,
+    `${API_BASE_URL}/tenders/${tenderId}/ask/`,
     {
       method: "POST",
       headers: {
@@ -175,7 +175,7 @@ export const getTenderRisk = async (tenderId) => {
   const token = localStorage.getItem("accessToken");
 
   const response = await fetch(
-    `http://127.0.0.1:8000/api/tenders/${tenderId}/risk/`,
+    `${API_BASE_URL}/tenders/${tenderId}/risk/`,
     {
       headers: {
         Authorization: `Bearer ${token}`,

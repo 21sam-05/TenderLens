@@ -116,6 +116,8 @@ class TenderDetailView(APIView):
 
 class TenderQuestionView(APIView):
 
+    permission_classes = [IsAuthenticated]
+
     def post(self, request, tender_id):
 
         serializer = TenderQuestionSerializer(data=request.data)
@@ -272,6 +274,7 @@ class TenderDashboardStatsView(APIView):
             "needs_attention":needs_attention
         })
 class TenderRiskView(APIView):
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, tender_id):
 
@@ -315,3 +318,5 @@ class TenderRiskView(APIView):
             risk,
             status=status.HTTP_200_OK
         )
+
+
