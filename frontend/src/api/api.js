@@ -193,3 +193,46 @@ export const getTenderRisk = async (tenderId) => {
 
   return data;
 };
+
+export async function registerUser(
+  email,
+  password,
+  firstName,
+  lastName
+) {
+  const response = await fetch(
+    `${API_BASE_URL}/auth/register/`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email,
+        password,
+        first_name: firstName,
+        last_name: lastName,
+      }),
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const errorMessage = Object.entries(data)
+      .map(([field, messages]) => {
+        return `${field}: ${
+          Array.isArray(messages)
+            ? messages.join(" ")
+            : messages
+        }`;
+      })
+      .join(" ");
+
+    throw new Error(
+      errorMessage || "Registration failed."
+    );
+  }
+
+  return data;
+}

@@ -6,6 +6,7 @@ import {
   getTenders,
   getTenderOverview,
   loginUser,
+  registerUser,
   getDashboardStats,
   createTender,
   askTenderQuestion,
@@ -30,6 +31,12 @@ function App() {
   );
 
   const [loginError, setLoginError] = useState("");
+  const [isRegistering, setIsRegistering] = useState(false);
+
+  const [registrationSuccess, setRegistrationSuccess] =
+  useState("");
+
+  const [authLoading, setAuthLoading] = useState(false);
 
   const [selectedTender, setSelectedTender] = useState(null);
   const [selectedTenderId, setSelectedTenderId] = useState(null);
@@ -305,6 +312,56 @@ function App() {
     }
   };
 
+  const handleRegister = async (event) => {
+  event.preventDefault();
+
+  setLoginError("");
+  setRegistrationSuccess("");
+
+  const formData = new FormData(event.currentTarget);
+
+  const firstName = formData.get("first_name").trim();
+  const lastName = formData.get("last_name").trim();
+  const email = formData.get("email").trim();
+  const password = formData.get("password");
+  const confirmPassword = formData.get("confirm_password");
+
+  if (password !== confirmPassword) {
+    setLoginError("Passwords do not match.");
+    return;
+  }
+
+  if (password.length < 8) {
+    setLoginError(
+      "Password must contain at least 8 characters."
+    );
+    return;
+  }
+
+  try {
+    setAuthLoading(true);
+
+    await registerUser(
+      email,
+      password,
+      firstName,
+      lastName
+    );
+
+    setIsRegistering(false);
+
+    setRegistrationSuccess(
+      "Account created successfully. Please sign in."
+    );
+  } catch (error) {
+    setLoginError(
+      error.message || "Registration failed."
+    );
+  } finally {
+    setAuthLoading(false);
+  }
+};
+
   const handleLogout = () => {
     localStorage.removeItem(
       "accessToken"
@@ -492,75 +549,183 @@ function App() {
     });
 
   if (!isLoggedIn) {
-    return (
-      <div className="login-page">
-        <div className="login-card">
-          <div className="login-brand">
-            <div className="brand-mark">
-              TL
-            </div>
+  return (
+    <div className="login-page">
+      <div className="login-card">
 
-            <div>
-              <h1>TenderLens</h1>
-
-              <span>
-                Tender Intelligence Platform
-              </span>
-            </div>
+        <div className="login-brand">
+          <div className="brand-mark">
+            TL
           </div>
 
-          <div className="login-heading">
-            <h2>Welcome back</h2>
+          <div>
+            <h1>TenderLens</h1>
+            <span>
+              Tender Intelligence Platform
+            </span>
+          </div>
+        </div>
 
-            <p>
-              Sign in to manage tenders and
-              evaluate bid readiness.
-            </p>
+        <div className="login-heading">
+          <h2>
+            {isRegistering
+              ? "Create an account"
+              : "Welcome back"}
+          </h2>
+
+          <p>
+            {isRegistering
+              ? "Get started with TenderLens."
+              : "Sign in to manage tenders and evaluate bid readiness."}
+          </p>
+        </div>
+
+        <form
+          key={isRegistering ? "register" : "login"}
+          className="login-form"
+          onSubmit={
+            isRegistering
+              ? handleRegister
+              : handleLogin
+          }
+        >
+
+          {isRegistering && (
+            <>
+              <div className="form-group">
+                <label htmlFor="first_name">
+                  First name
+                </label>
+
+                <input
+                  id="first_name"
+                  type="text"
+                  name="first_name"
+                  placeholder="Enter your first name"
+                  autoComplete="given-name"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="last_name">
+                  Last name
+                </label>
+
+                <input
+                  id="last_name"
+                  type="text"
+                  name="last_name"
+                  placeholder="Enter your last name"
+                  autoComplete="family-name"
+                  required
+                />
+              </div>
+            </>
+          )}
+
+          <div className="form-group">
+            <label htmlFor="email">Email</label>
+
+            <input
+              id="email"
+              type="email"
+              name="email"
+              placeholder="Enter your email"
+              autoComplete="email"
+              required
+            />
           </div>
 
-          <form
-            className="login-form"
-            onSubmit={handleLogin}
-          >
+          <div className="form-group">
+            <label htmlFor="password">
+              Password
+            </label>
+
+            <input
+              id="password"
+              type="password"
+              name="password"
+              placeholder="Enter your password"
+              autoComplete={
+                isRegistering
+                  ? "new-password"
+                  : "current-password"
+              }
+              required
+            />
+          </div>
+
+          {isRegistering && (
             <div className="form-group">
-              <label>Email</label>
+              <label htmlFor="confirm_password">
+                Confirm password
+              </label>
 
               <input
-                type="email"
-                name="email"
-                placeholder="Enter your email"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Password</label>
-
-              <input
+                id="confirm_password"
                 type="password"
-                name="password"
-                placeholder="Enter your password"
+                name="confirm_password"
+                placeholder="Confirm your password"
+                autoComplete="new-password"
                 required
               />
-            </div>
-
-            <button
-              className="primary-button login-button"
-              type="submit"
-            >
-              Sign In
-            </button>
-          </form>
-
-          {loginError && (
-            <div className="login-error">
-              {loginError}
             </div>
           )}
+
+          <button
+            className="primary-button login-button"
+            type="submit"
+            disabled={authLoading}
+          >
+            {authLoading
+              ? "Creating account..."
+              : isRegistering
+                ? "Create Account"
+                : "Sign In"}
+          </button>
+
+        </form>
+
+        {loginError && (
+          <div className="login-error" role="alert">
+            {loginError}
+          </div>
+        )}
+
+        {registrationSuccess && (
+          <div className="registration-success" role="status">
+            {registrationSuccess}
+          </div>
+        )}
+
+        <div className="auth-switch">
+          <span>
+            {isRegistering
+              ? "Already have an account?"
+              : "Don't have an account?"}
+          </span>
+
+          <button
+            type="button"
+            className="auth-switch-button"
+            disabled={authLoading}
+            onClick={() => {
+              setIsRegistering(!isRegistering);
+              setLoginError("");
+              setRegistrationSuccess("");
+            }}
+          >
+            {isRegistering
+              ? "Sign in"
+              : "Register"}
+          </button>
         </div>
+
       </div>
-    );
-  }
+    </div>
+  );
+}
 
   return (
     <div className="app">
