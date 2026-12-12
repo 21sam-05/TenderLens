@@ -85,6 +85,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
+    "storages",
 ]
 
 
@@ -177,6 +178,10 @@ USE_TZ = True
 # STATIC AND MEDIA FILES
 # ==================================================
 
+# ==================================================
+# STATIC AND MEDIA FILES
+# ==================================================
+
 STATIC_URL = "/static/"
 
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -184,6 +189,79 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 
 MEDIA_ROOT = BASE_DIR / "media"
+
+
+# ==================================================
+# STORAGE CONFIGURATION
+# ==================================================
+
+USE_S3 = env_bool("USE_S3", False)
+
+AWS_STORAGE_BUCKET_NAME = os.getenv(
+    "AWS_STORAGE_BUCKET_NAME", ""
+)
+
+AWS_S3_REGION_NAME = os.getenv(
+    "AWS_S3_REGION_NAME", "ap-south-1"
+)
+
+
+if USE_S3:
+
+    if not AWS_STORAGE_BUCKET_NAME:
+        raise ImproperlyConfigured(
+            "AWS_STORAGE_BUCKET_NAME must be configured "
+            "when USE_S3=True."
+        )
+
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "bucket_name": AWS_STORAGE_BUCKET_NAME,
+                "region_name": AWS_S3_REGION_NAME,
+
+                "default_acl": None,
+
+                "file_overwrite": False,
+
+                "querystring_auth": True,
+
+                "querystring_expire": 300,
+
+                "signature_version": "s3v4",
+
+                "object_parameters": {
+                    "CacheControl": "private, no-store",
+                },
+            },
+        },
+
+        "staticfiles": {
+            "BACKEND": (
+                "django.contrib.staticfiles.storage."
+                "StaticFilesStorage"
+            ),
+        },
+    }
+
+else:
+
+    STORAGES = {
+        "default": {
+            "BACKEND": (
+                "django.core.files.storage."
+                "FileSystemStorage"
+            ),
+        },
+
+        "staticfiles": {
+            "BACKEND": (
+                "django.contrib.staticfiles.storage."
+                "StaticFilesStorage"
+            ),
+        },
+    }
 
 
 # ==================================================
