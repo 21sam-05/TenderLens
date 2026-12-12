@@ -1,4 +1,7 @@
 
+import shutil
+import tempfile
+
 from chunker import chunk_document
 from document_processor import extract_and_clean_pdf
 from embedding_service import generate_embedding
@@ -17,13 +20,31 @@ from tenders.bid_analysis_service import generate_bid_analysis
 
 
 def process_tender_document(tender):
-    pdf_path = tender.document.path
+
+    if not tender.document:
+        raise ValueError(
+            "No document is attached to this tender."
+        )
 
     # =========================================
     # 1. EXTRACT AND CLEAN PDF
     # =========================================
 
-    pages = extract_and_clean_pdf(pdf_path)
+    with tempfile.TemporaryDirectory() as temp_dir:
+
+        pdf_path = f"{temp_dir}/document.pdf"
+
+        with tender.document.open("rb") as source:
+
+            with open(pdf_path, "wb") as destination:
+
+                shutil.copyfileobj(
+                    source,
+                    destination,
+                    length=1024 * 1024
+                )
+
+        pages = extract_and_clean_pdf(pdf_path)
 
     total_saved = 0
 
@@ -68,7 +89,6 @@ def process_tender_document(tender):
         if page.get("text")
     )
 
-    # Stop processing if PDF has no extractable text
     if not tender_text.strip():
         raise ValueError(
             "No extractable text was found in the PDF. "
