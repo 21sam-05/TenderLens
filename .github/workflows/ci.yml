@@ -1,54 +1,64 @@
-name: TenderLens CI
+
+name: TenderLens CI/CD
 
 on:
   push:
     branches:
       - main
+      - feature/aws-deployment
+
   pull_request:
     branches:
       - main
 
+  workflow_dispatch:
+
 permissions:
   contents: read
-  packages: write
 
 jobs:
+
+  
   backend-ci:
     runs-on: ubuntu-latest
+
     env:
       DJANGO_SECRET_KEY: "ci-only-secret-key"
       GEMINI_API_KEY: "ci-only-gemini-key"
+      DEBUG: "False"
+      USE_S3: "False"
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
-      
 
-      - name: Python installation
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
+          cache: pip
           cache-dependency-path: requirements.txt
 
       - name: Install backend dependencies
         run: pip install -r requirements.txt
 
-      - name: Run Django Checks
+      - name: Run Django checks
         run: python backend/manage.py check
+
+
 
   frontend-ci:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
@@ -59,34 +69,82 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+
+  # ==========================================
+  # DOCKER BUILD AND ECR PUBLISH
+  # ==========================================
+
   docker-build:
     runs-on: ubuntu-latest
 
+    needs:
+      - backend-ci
+      - frontend-ci
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_BACKEND_REPOSITORY: ${{ vars.ECR_BACKEND_REPOSITORY }}
+      ECR_FRONTEND_REPOSITORY: ${{ vars.ECR_FRONTEND_REPOSITORY }}
+
+      IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
-      
-      - name: Log in to Github Container Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build backend Docker image
-        run: docker build -t ghcr.io/21sam-05/tenderlens-backend:latest .
+        run: docker build -t tenderlens-backend:${IMAGE_TAG} .
 
       - name: Build frontend Docker image
-        run: docker build -t ghcr.io/21sam-05/tenderlens-frontend:latest ./frontend
+        run: docker build -t tenderlens-frontend:${IMAGE_TAG} ./frontend
 
-      
-      - name: Push backend Docker image to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker push ghcr.io/21sam-05/tenderlens-backend:latest
+      - name: Configure AWS credentials
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Push frontend Docker image to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker push ghcr.io/21sam-05/tenderlens-frontend:latest
+      - name: Login to Amazon ECR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
 
-      
+      - name: Publish backend image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker tag tenderlens-backend:${IMAGE_TAG} \
+            ${ECR_REGISTRY}/${ECR_BACKEND_REPOSITORY}:${IMAGE_TAG}
+
+          docker push \
+            ${ECR_REGISTRY}/${ECR_BACKEND_REPOSITORY}:${IMAGE_TAG}
+
+      - name: Publish frontend image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker tag tenderlens-frontend:${IMAGE_TAG} \
+            ${ECR_REGISTRY}/${ECR_FRONTEND_REPOSITORY}:${IMAGE_TAG}
+
+          docker push \
+            ${ECR_REGISTRY}/${ECR_FRONTEND_REPOSITORY}:${IMAGE_TAG}
+
+      - name: Record published images
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          echo "## TenderLens published images" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image tag: \`${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Backend: \`${ECR_REGISTRY}/${ECR_BACKEND_REPOSITORY}:${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Frontend: \`${ECR_REGISTRY}/${ECR_FRONTEND_REPOSITORY}:${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"

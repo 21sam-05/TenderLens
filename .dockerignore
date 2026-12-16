@@ -30,3 +30,6 @@ backend/evaluation/dataset/
 .terraform/
 *.tfstate
 *.tfstate.*
+
+benchmarks/
+backups/

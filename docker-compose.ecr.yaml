@@ -1,0 +1,10 @@
+services:
+  backend:
+    image: "${ECR_REGISTRY:?ECR_REGISTRY is required}/tenderlens/backend:${IMAGE_TAG:?IMAGE_TAG is required}"
+    pull_policy: always
+    build: !reset null
+
+  frontend:
+    image: "${ECR_REGISTRY:?ECR_REGISTRY is required}/tenderlens/frontend:${IMAGE_TAG:?IMAGE_TAG is required}"
+    pull_policy: always
+    build: !reset null

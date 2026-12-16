@@ -1,6 +1,10 @@
 node_modules/
 dist/
-.git/
-.gitignore
+.git
+
 .env
 .env.*
+**/.env*
+
+*.pem
+*.key
