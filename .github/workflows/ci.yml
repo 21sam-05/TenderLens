@@ -1,4 +1,5 @@
 
+
 name: TenderLens CI/CD
 
 on:
@@ -22,7 +23,10 @@ concurrency:
 
 jobs:
 
-  
+  # ==========================================
+  # BACKEND CI
+  # ==========================================
+
   backend-ci:
     runs-on: ubuntu-latest
 
@@ -50,6 +54,9 @@ jobs:
         run: python backend/manage.py check
 
 
+  # ==========================================
+  # FRONTEND CI
+  # ==========================================
 
   frontend-ci:
     runs-on: ubuntu-latest
@@ -85,6 +92,9 @@ jobs:
       - backend-ci
       - frontend-ci
 
+    outputs:
+      image_tag: ${{ steps.publish-version.outputs.image_tag }}
+
     permissions:
       contents: read
       id-token: write
@@ -93,7 +103,6 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_BACKEND_REPOSITORY: ${{ vars.ECR_BACKEND_REPOSITORY }}
       ECR_FRONTEND_REPOSITORY: ${{ vars.ECR_FRONTEND_REPOSITORY }}
-
       IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
@@ -152,7 +161,18 @@ jobs:
           echo "Backend: \`${ECR_REGISTRY}/${ECR_BACKEND_REPOSITORY}:${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Frontend: \`${ECR_REGISTRY}/${ECR_FRONTEND_REPOSITORY}:${IMAGE_TAG}\`" >> "$GITHUB_STEP_SUMMARY"
-  
+
+      - name: Export published image version
+        id: publish-version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/aws-deployment'
+        run: |
+          echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+
+  # ==========================================
+  # AUTOMATED EC2 DEPLOYMENT
+  # ==========================================
+
   deploy:
     name: Deploy TenderLens to EC2
 
@@ -166,7 +186,7 @@ jobs:
       github.ref == 'refs/heads/feature/aws-deployment' &&
       vars.AUTO_DEPLOY_ENABLED == 'true'
 
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     permissions:
       contents: read
@@ -176,9 +196,25 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
       SSM_DOCUMENT_NAME: ${{ vars.SSM_DOCUMENT_NAME }}
-      IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      IMAGE_TAG: ${{ needs.docker-build.outputs.image_tag }}
 
     steps:
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -n "$EC2_INSTANCE_ID"
+          test -n "$SSM_DOCUMENT_NAME"
+          test -n "$AWS_REGION"
+
+          if [[ ! "$IMAGE_TAG" =~ ^[a-f0-9]{40}-[0-9]+-[0-9]+$ ]]; then
+              echo "Invalid or missing image tag"
+              exit 1
+          fi
+
+          echo "Deploying image version: $IMAGE_TAG"
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v5
         with:
@@ -187,8 +223,12 @@ jobs:
 
       - name: Trigger EC2 deployment
         id: deploy
+        shell: bash
         run: |
+          set -euo pipefail
+
           COMMAND_ID=$(aws ssm send-command \
+            --region "$AWS_REGION" \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name "$SSM_DOCUMENT_NAME" \
             --parameters "ImageTag=$IMAGE_TAG" \
@@ -200,45 +240,62 @@ jobs:
           echo "SSM Command ID: $COMMAND_ID"
 
       - name: Verify deployment result
+        shell: bash
         env:
           COMMAND_ID: ${{ steps.deploy.outputs.command_id }}
         run: |
+          set -euo pipefail
+
           STATUS="Unknown"
 
-          for attempt in $(seq 1 150); do
+          for attempt in $(seq 1 160); do
 
-            STATUS=$(aws ssm get-command-invocation \
+            if STATUS=$(aws ssm get-command-invocation \
+              --region "$AWS_REGION" \
               --command-id "$COMMAND_ID" \
               --instance-id "$EC2_INSTANCE_ID" \
               --query Status \
-              --output text 2>/dev/null || true)
+              --output text 2>&1); then
 
-            echo "Deployment status: $STATUS"
+              echo "Deployment status: $STATUS"
 
-            case "$STATUS" in
-              Success|Failed|Cancelled|TimedOut)
-                break
-                ;;
-            esac
+              case "$STATUS" in
+                Success|Failed|Cancelled|TimedOut)
+                  break
+                  ;;
+              esac
+
+            elif [[ "$STATUS" == *"InvocationDoesNotExist"* ]]; then
+
+              echo "Waiting for SSM invocation"
+
+            else
+
+              echo "$STATUS"
+              exit 1
+
+            fi
 
             sleep 10
 
           done
 
           aws ssm get-command-invocation \
+            --region "$AWS_REGION" \
             --command-id "$COMMAND_ID" \
             --instance-id "$EC2_INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent,Errors:StandardErrorContent}' \
             --output json
 
-          if [ "$STATUS" != "Success" ]; then
-            echo "Deployment did not succeed"
-            exit 1
+          if [[ "$STATUS" != "Success" ]]; then
+              echo "Deployment did not succeed"
+              exit 1
           fi
 
       - name: Deployment summary
         run: |
           echo "## TenderLens Deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Status: Successful" >> "$GITHUB_STEP_SUMMARY"
           echo "Image tag: $IMAGE_TAG" >> "$GITHUB_STEP_SUMMARY"
-        
+          echo "Target: $EC2_INSTANCE_ID" >> "$GITHUB_STEP_SUMMARY"
