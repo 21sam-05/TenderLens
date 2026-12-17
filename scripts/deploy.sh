@@ -7,9 +7,9 @@ cd /home/ubuntu/TenderLens
 
 REGISTRY="248124046191.dkr.ecr.ap-south-1.amazonaws.com"
 REGION="ap-south-1"
+
 NEW_TAG="${1:?Image tag is required}"
 
-# Validate image tag
 if [[ ! "$NEW_TAG" =~ ^[a-f0-9]{40}-[0-9]+-[0-9]+$ ]]; then
     echo "Invalid image tag"
     exit 1
@@ -21,7 +21,7 @@ COMPOSE=(
     -f docker-compose.ecr.yaml
 )
 
-# Prevent simultaneous deployments
+# Prevent concurrent deployments.
 exec 9>"$HOME/.tenderlens-deploy.lock"
 
 flock -n 9 || {
@@ -31,11 +31,7 @@ flock -n 9 || {
 
 echo "Starting deployment: $NEW_TAG"
 
-
-# ==========================================
-# RECORD CURRENT DEPLOYMENT VERSION
-# ==========================================
-
+# Identify the currently running version.
 CURRENT_IMAGE=$(docker inspect tenderlens-backend \
     --format '{{.Config.Image}}')
 
@@ -49,7 +45,8 @@ fi
 CURRENT_FRONTEND=$(docker inspect tenderlens-frontend \
     --format '{{.Config.Image}}')
 
-if [[ "$CURRENT_FRONTEND" != "$REGISTRY/tenderlens/frontend:$OLD_TAG" ]]; then
+if [[ "$CURRENT_IMAGE" != "$REGISTRY/tenderlens/backend:$OLD_TAG" ||
+      "$CURRENT_FRONTEND" != "$REGISTRY/tenderlens/frontend:$OLD_TAG" ]]; then
     echo "Backend and frontend image versions do not match"
     exit 1
 fi
@@ -59,57 +56,113 @@ export ECR_REGISTRY="$REGISTRY"
 echo "Current version: $OLD_TAG"
 echo "Target version: $NEW_TAG"
 
+# Authenticate with Amazon ECR.
+aws ecr get-login-password --region "$REGION" |
+    docker login --username AWS --password-stdin "$REGISTRY"
 
-# ==========================================
-# AUTHENTICATE WITH AMAZON ECR
-# ==========================================
-
-aws ecr get-login-password --region "$REGION" | \
-    docker login \
-        --username AWS \
-        --password-stdin "$REGISTRY"
-
-# Clean up ECR authentication on exit,
-# whether deployment succeeds or fails.
 trap 'docker logout "$REGISTRY" >/dev/null 2>&1 || true' EXIT
 
-
-# ==========================================
-# VERIFY PREVIOUS IMAGES FOR ROLLBACK
-# ==========================================
-
+# Ensure previous images are available for rollback.
 export IMAGE_TAG="$OLD_TAG"
 
 for service in backend frontend; do
     docker image inspect \
-        "$REGISTRY/tenderlens/$service:$OLD_TAG" \
-        >/dev/null
+        "$REGISTRY/tenderlens/$service:$OLD_TAG" >/dev/null
 done
 
 
-# ==========================================
-# HEALTH CHECK FUNCTION
-# ==========================================
+# ==================================================
+# CONTAINER READINESS CHECK
+# ==================================================
+
+wait_for_container() {
+
+    local container="$1"
+    local status
+
+    echo "Waiting for $container to become healthy..."
+
+    for ((attempt=1; attempt<=30; attempt++)); do
+
+        status=$(docker inspect \
+            --format '{{.State.Health.Status}}' \
+            "$container" 2>/dev/null) || status="unavailable"
+
+        if [[ "$status" == "healthy" ]]; then
+            echo "$container is healthy"
+            return 0
+        fi
+
+        echo "Attempt $attempt/30: $status"
+
+        sleep 2
+
+    done
+
+    echo "$container did not become healthy"
+
+    return 1
+}
+
+
+# ==================================================
+# HTTP READINESS CHECK
+# ==================================================
+
+wait_for_http() {
+
+    local url="$1"
+    local status
+
+    echo "Checking HTTP endpoint: $url"
+
+    for ((attempt=1; attempt<=12; attempt++)); do
+
+        if status=$(curl \
+            --silent \
+            --show-error \
+            --fail \
+            --max-time 5 \
+            --output /dev/null \
+            --write-out '%{http_code}' \
+            "$url") && [[ "$status" == "200" ]]; then
+
+            echo "HTTP check passed: $url"
+            return 0
+
+        fi
+
+        echo "HTTP attempt $attempt/12 failed"
+
+        sleep 3
+
+    done
+
+    echo "HTTP health check failed: $url"
+
+    return 1
+}
+
+
+# ==================================================
+# APPLICATION HEALTH CHECKS
+# ==================================================
 
 health_check() {
 
+    wait_for_container tenderlens-backend || return 1
+
+    wait_for_container tenderlens-frontend || return 1
+
     echo "Running frontend health check..."
 
-    curl --fail --silent --show-error \
-        --max-time 15 \
-        --retry 5 \
-        --retry-connrefused \
-        --retry-delay 2 \
-        http://127.0.0.1:5173/ >/dev/null || return 1
+    wait_for_http \
+        "http://127.0.0.1:5173/" || return 1
 
     echo "Running backend health check..."
 
-    curl --fail --silent --show-error \
-        --max-time 15 \
-        --retry 5 \
-        --retry-connrefused \
-        --retry-delay 2 \
-        http://127.0.0.1:5173/health/ >/dev/null || return 1
+    wait_for_http \
+        "http://127.0.0.1:5173/health/" || return 1
 
     echo "Running Django system checks..."
 
@@ -127,9 +180,9 @@ health_check() {
 }
 
 
-# ==========================================
-# ROLLBACK FUNCTION
-# ==========================================
+# ==================================================
+# AUTOMATIC ROLLBACK
+# ==================================================
 
 rollback() {
 
@@ -137,15 +190,18 @@ rollback() {
 
     export IMAGE_TAG="$OLD_TAG"
 
-    "${COMPOSE[@]}" up -d \
+    "${COMPOSE[@]}" up \
+        -d \
         --no-build \
         --pull never \
         --wait \
         --wait-timeout 180 \
         backend frontend || return 1
 
-    "${COMPOSE[@]}" restart frontend || return 1
+    # Refresh Nginx connections after backend recreation.
+    "${COMPOSE[@]}" restart --no-deps frontend || return 1
 
+    # Wait for readiness again after the restart.
     health_check || return 1
 
     echo "Rollback completed successfully"
@@ -155,9 +211,9 @@ rollback() {
 }
 
 
-# ==========================================
+# ==================================================
 # PERSIST SUCCESSFUL DEPLOYMENT VERSION
-# ==========================================
+# ==================================================
 
 persist_version() {
 
@@ -189,9 +245,9 @@ persist_version() {
 }
 
 
-# ==========================================
-# DOWNLOAD NEW IMAGES
-# ==========================================
+# ==================================================
+# DEPLOY NEW VERSION
+# ==================================================
 
 export IMAGE_TAG="$NEW_TAG"
 
@@ -203,23 +259,21 @@ echo "Pulling new images from Amazon ECR..."
 
 "${COMPOSE[@]}" pull backend frontend
 
-
-# ==========================================
-# DEPLOY NEW VERSION
-# ==========================================
-
 echo "Deploying new application version..."
 
-if "${COMPOSE[@]}" up -d \
+if "${COMPOSE[@]}" up \
+    -d \
     --no-build \
     --pull never \
     --wait \
     --wait-timeout 180 \
-    backend frontend \
-    && "${COMPOSE[@]}" restart frontend \
-    && health_check \
-    && persist_version
-then
+    backend frontend &&
+
+    "${COMPOSE[@]}" restart --no-deps frontend &&
+
+    health_check &&
+
+    persist_version; then
 
     echo "========================================"
     echo "DEPLOYMENT SUCCESSFUL"
