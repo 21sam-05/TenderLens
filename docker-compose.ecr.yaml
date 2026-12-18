@@ -1,10 +1,45 @@
 services:
+  db:
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: "ap-south-1"
+        awslogs-group: "/tenderlens/database"
+        awslogs-create-group: "false"
+        awslogs-create-stream: "true"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
+
   backend:
     image: "${ECR_REGISTRY:?ECR_REGISTRY is required}/tenderlens/backend:${IMAGE_TAG:?IMAGE_TAG is required}"
+
     pull_policy: always
+
     build: !reset null
+
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: "ap-south-1"
+        awslogs-group: "/tenderlens/backend"
+        awslogs-create-group: "false"
+        awslogs-create-stream: "true"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
 
   frontend:
     image: "${ECR_REGISTRY:?ECR_REGISTRY is required}/tenderlens/frontend:${IMAGE_TAG:?IMAGE_TAG is required}"
+
     pull_policy: always
+
     build: !reset null
+
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: "ap-south-1"
+        awslogs-group: "/tenderlens/frontend"
+        awslogs-create-group: "false"
+        awslogs-create-stream: "true"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
