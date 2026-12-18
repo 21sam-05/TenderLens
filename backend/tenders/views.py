@@ -46,7 +46,12 @@ class TenderIntelligenceView(APIView):
 
 class TenderListCreateView(APIView):
     permission_classes=[IsAuthenticated]
-
+    def get_throttles(self):
+        if self.reques.methof == "POST":
+            self.throttle_scope = "tender_upload"
+        else:
+            self.throttle_scope=None
+        return super().get_throttles()
     def post(self,request):
         serializer=TenderSerializer(data=request.data)
 
@@ -117,6 +122,7 @@ class TenderDetailView(APIView):
 class TenderQuestionView(APIView):
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "tender_question"
 
     def post(self, request, tender_id):
 

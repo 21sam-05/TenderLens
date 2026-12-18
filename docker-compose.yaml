@@ -51,6 +51,7 @@ services:
       USE_S3: ${USE_S3:-False}
       AWS_STORAGE_BUCKET_NAME: ${AWS_STORAGE_BUCKET_NAME:-}
       AWS_S3_REGION_NAME: ${AWS_S3_REGION_NAME:-ap-south-1}
+      PUBLIC_REGISTRATION_ENABLED: ${PUBLIC_REGISTRATION_ENABLED:-True}
 
     expose:
       - "8000"

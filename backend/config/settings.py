@@ -270,10 +270,13 @@ else:
 
 MAILERS = {
     "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        "BACKEND": (
+            "django.core.mail.backends.console.EmailBackend"
+            if DEBUG
+            else "django.core.mail.backends.smtp.EmailBackend"
+        ),
     },
 }
-
 
 # ==================================================
 # AUTHENTICATION
@@ -285,8 +288,22 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
-}
 
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ),
+
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "20/minute",
+        "user": "120/minute",
+        "tender_upload": "6/day",
+        "tender_question": "60/day",
+    },
+
+    "NUM_PROXIES": 2,
+}
 
 # ==================================================
 # CORS AND CSRF
@@ -333,6 +350,10 @@ SECURE_SSL_REDIRECT = HTTPS_ENABLED
 SESSION_COOKIE_SECURE = HTTPS_ENABLED
 
 CSRF_COOKIE_SECURE = HTTPS_ENABLED
+
+SECURE_REDIRECT_EXEMPT = [
+    r"^health/$",
+]
 
 # Trust this header only after direct backend access
 # has been restricted and the proxy is secured.
@@ -392,3 +413,8 @@ LOGGING = {
         "level": "INFO",
     },
 }
+
+PUBLIC_REGISTRATION_ENABLED = env_bool(
+    "PUBLIC_REGISTRATION_ENABLED",
+    True
+)
